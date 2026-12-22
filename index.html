@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Daily Expense Tracker</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; padding-bottom: 84px; }
+    .chip-active { background-color: #4f46e5; color: #fff; border-color: #4f46e5; }
+    .tab-active { color: #4f46e5; font-weight: 600; }
+    .sheet-enter { transform: translateY(0%); }
+    .sheet-hidden { transform: translateY(100%); pointer-events: none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- Top App Bar -->
+  <header class="bg-indigo-600 text-white px-4 pt-5 pb-4 sticky top-0 z-20 shadow-sm">
+    <div class="max-w-lg mx-auto flex items-center justify-between">
+      <div>
+        <h1 class="text-lg font-bold tracking-tight">Daily Expenses</h1>
+        <p class="text-xs text-indigo-100">Master Balance &amp; History (INR)</p>
+      </div>
+      <span id="badgeCount" class="text-xs bg-indigo-500/70 px-2.5 py-1 rounded-full font-medium">0 entries</span>
+    </div>
+  </header>
+
+  <main class="max-w-lg mx-auto px-3 pt-4 space-y-4">
+
+    <!-- HOME TAB -->
+    <section id="tab-home" class="space-y-4">
+      <!-- Master Balance Hero Card -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wide">Current Master Balance</p>
+        <div id="heroBalance" class="text-3xl font-extrabold mt-1 text-slate-900">₹0</div>
+        <div class="grid grid-cols-2 gap-3 mt-4">
+          <div class="bg-emerald-50 rounded-xl p-3">
+            <p class="text-[11px] font-medium text-emerald-700">Total Added</p>
+            <p id="cardAdded" class="text-base font-bold text-emerald-800 mt-0.5">₹0</p>
+          </div>
+          <div class="bg-rose-50 rounded-xl p-3">
+            <p class="text-[11px] font-medium text-rose-700">Total Spent</p>
+            <p id="cardSpent" class="text-base font-bold text-rose-800 mt-0.5">₹0</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Transactions -->
+      <div class="flex items-center justify-between px-1">
+        <h2 class="text-sm font-bold text-slate-700">Recent Transactions</h2>
+        <button onclick="switchTab('history')" class="text-xs font-semibold text-indigo-600">View all</button>
+      </div>
+      <div id="recentList" class="space-y-2"></div>
+    </section>
+
+    <!-- HISTORY TAB -->
+    <section id="tab-history" class="hidden space-y-3">
+      <div class="bg-white p-3 rounded-2xl shadow-sm border border-slate-100 space-y-2">
+        <input id="searchInput" type="text" placeholder="Search note, category, date..." oninput="renderAll()"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <div class="grid grid-cols-2 gap-2">
+          <select id="filterMonth" onchange="renderAll()" class="text-xs px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
+            <option value="ALL">All Months</option>
+          </select>
+          <select id="filterCategory" onchange="renderAll()" class="text-xs px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
+            <option value="ALL">All Categories</option>
+          </select>
+        </div>
+        <div class="flex justify-between text-xs text-slate-500 pt-1 px-1">
+          <span id="filteredCount">0 items</span>
+          <span>Spent: <strong id="filteredSpent" class="text-rose-600">₹0</strong></span>
+        </div>
+      </div>
+      <div id="historyList" class="space-y-2"></div>
+    </section>
+
+    <!-- ANALYTICS TAB -->
+    <section id="tab-analytics" class="hidden space-y-4">
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-3">Monthly Added vs. Spent</h2>
+        <div class="h-56"><canvas id="monthlyChart"></canvas></div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-3">Category Breakdown</h2>
+        <div class="h-56"><canvas id="categoryChart"></canvas></div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-2">Category Totals</h2>
+        <div id="categoryTable" class="divide-y divide-slate-100 text-sm"></div>
+      </div>
+    </section>
+
+    <!-- MORE TAB -->
+    <section id="tab-more" class="hidden space-y-3">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-2.5">
+        <h2 class="text-sm font-bold text-slate-700">Export &amp; Share</h2>
+        <button onclick="exportExcel()" class="w-full py-3 px-4 rounded-xl bg-emerald-600 text-white text-sm font-semibold active:scale-[0.99]">
+          Download Excel (.xlsx)
+        </button>
+        <button onclick="shareWhatsApp()" class="w-full py-3 px-4 rounded-xl bg-green-600 text-white text-sm font-semibold active:scale-[0.99]">
+          WhatsApp Summary (All Data)
+        </button>
+        <button onclick="exportHtmlReport()" class="w-full py-3 px-4 rounded-xl bg-indigo-600 text-white text-sm font-semibold active:scale-[0.99]">
+          Download Interactive HTML Report
+        </button>
+      </div>
+
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 space-y-2.5">
+        <h2 class="text-sm font-bold text-slate-700">Bulk Import (Paste CSV / Excel Rows)</h2>
+        <textarea id="importBox" rows="4" placeholder="Date&#9;Type&#9;Category&#9;Note&#9;Amount"
+          class="w-full text-xs p-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        <button onclick="bulkImport()" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 text-white text-sm font-semibold">
+          Import Rows
+        </button>
+      </div>
+
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-2">Data Management</h2>
+        <button onclick="resetData()" class="w-full py-2.5 px-4 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-sm font-semibold">
+          Reset to Default 74 Entries (Oct–Dec 2026)
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Add Button -->
+  <button onclick="openSheet()"
+    class="fixed right-5 bottom-20 z-30 w-14 h-14 rounded-full bg-indigo-600 text-white shadow-lg flex items-center justify-center text-3xl font-light active:scale-95 transition">
+    +
+  </button>
+
+  <!-- Bottom Navigation -->
+  <nav class="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 z-20">
+    <div class="max-w-lg mx-auto grid grid-cols-4 h-16 text-[11px]">
+      <button onclick="switchTab('home')" id="nav-home" class="flex flex-col items-center justify-center gap-0.5 tab-active">
+        <span class="text-lg">🏠</span><span>Home</span>
+      </button>
+      <button onclick="switchTab('history')" id="nav-history" class="flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">📜</span><span>History</span>
+      </button>
+      <button onclick="switchTab('analytics')" id="nav-analytics" class="flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">📊</span><span>Analytics</span>
+      </button>
+      <button onclick="switchTab('more')" id="nav-more" class="flex flex-col items-center justify-center gap-0.5 text-slate-500">
+        <span class="text-lg">⚙️</span><span>More</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Slide-Up Add / Edit Sheet -->
+  <div id="sheetBackdrop" onclick="closeSheet()" class="fixed inset-0 bg-black/40 z-40 hidden"></div>
+  <div id="entrySheet" class="fixed inset-x-0 bottom-0 z-50 bg-white rounded-t-3xl p-5 shadow-2xl transition-transform duration-200 sheet-hidden max-w-lg mx-auto max-h-[90vh] overflow-y-auto">
+    <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto mb-4"></div>
+    <h3 id="sheetTitle" class="text-base font-bold text-slate-800 mb-3">Add Transaction</h3>
+    <form onsubmit="saveEntry(event)" class="space-y-3">
+      <input type="hidden" id="editIndex" value="-1">
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" id="btnSpent" onclick="setType('Spent')" class="py-2.5 rounded-xl text-sm font-semibold border border-rose-500 bg-rose-50 text-rose-700">Spent</button>
+        <button type="button" id="btnAdded" onclick="setType('Added to master')" class="py-2.5 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600">Added to Master</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-xs text-slate-500">Date</label>
+          <input id="fDate" type="date" required class="w-full mt-1 px-3 py-2 text-sm border border-slate-200 rounded-xl">
+        </div>
+        <div>
+          <label class="text-xs text-slate-500">Amount (INR)</label>
+          <input id="fAmount" type="number" step="0.01" min="0.01" required placeholder="0" class="w-full mt-1 px-3 py-2 text-sm border border-slate-200 rounded-xl">
+        </div>
+      </div>
+      <div id="catWrapper">
+        <label class="text-xs text-slate-500 block mb-1.5">Category</label>
+        <div id="catChips" class="flex flex-wrap gap-1.5"></div>
+      </div>
+      <div>
+        <label class="text-xs text-slate-500">Remarks / Note</label>
+        <input id="fNote" type="text" placeholder="e.g. Petrol, Vegetables, Ammi medicine" class="w-full mt-1 px-3 py-2 text-sm border border-slate-200 rounded-xl">
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button type="button" onclick="closeSheet()" class="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold">Cancel</button>
+        <button type="submit" class="flex-1 py-3 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Save</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- WhatsApp Summary Modal -->
+  <div id="waModal" class="fixed inset-0 bg-black/50 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-4 space-y-3">
+      <h3 class="text-base font-bold text-slate-800">WhatsApp Summary (All Transactions)</h3>
+      <textarea id="waText" rows="12" readonly class="w-full text-xs p-2.5 border border-slate-200 rounded-xl bg-slate-50 font-mono"></textarea>
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="copyWaText()" class="py-2.5 rounded-xl bg-slate-800 text-white text-xs font-semibold">Copy Text</button>
+        <a id="waLink" target="_blank" class="py-2.5 rounded-xl bg-green-600 text-white text-xs font-semibold text-center">Open WhatsApp</a>
+      </div>
+      <button onclick="document.getElementById('waModal').classList.add('hidden')" class="w-full py-2 text-xs text-slate-500 font-semibold">Close</button>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'imran_expense_tracker_v1';
+    const CATEGORIES = ['Food','Transport','Health','Petrol','Groceries','Vegetables','Non Veg','Bills','Travel','Other'];
+    const SEED = [["2026-10-05", "Added to master", "", "Bhaiya credited", 10000], ["2026-10-05", "Spent", "Other", "Imran Expenses", -1000], ["2026-10-06", "Spent", "Bills", "Ammi mobile bill", -300], ["2026-10-07", "Spent", "Health", "Ammi tablets", -257], ["2026-10-07", "Spent", "Health", "Abba cough tablets", -172], ["2026-10-07", "Spent", "Travel", "Petrol", -150], ["2026-10-08", "Spent", "Food", "Crab", -500], ["2026-10-09", "Spent", "Other", "Ethim madarasa-Parumbakkam", -300], ["2026-10-09", "Spent", "Health", "Abba hospital", -600], ["2026-10-11", "Spent", "Travel", "Petrol", -150], ["2026-10-11", "Spent", "Food", "Sunday fish", -1150], ["2026-10-11", "Spent", "Food", "Vegetables", -510], ["2026-10-12", "Spent", "Food", "Snacks", -360], ["2026-10-13", "Spent", "Food", "Chicken 65", -350], ["2026-10-16", "Spent", "Travel", "Petrol", -100], ["2026-10-20", "Spent", "Other", "Ammi expensed", -2000], ["2026-10-21", "Spent", "Other", "Bhabhi", -1000], ["2026-10-21", "Spent", "Food", "Beef", -400], ["2026-10-21", "Spent", "Food", "Vegetables", -200], ["2026-10-25", "Spent", "Food", "Lulu Auto", -550], ["2026-10-30", "Added to master", "", "Ibrahim Added", 15000], ["2026-10-31", "Spent", "Food", "Bom Veg-Beef", -1350], ["2026-10-31", "Spent", "Food", "Vegetables", -500], ["2026-10-31", "Spent", "Other", "Gas stove Regulator", -450], ["2026-10-31", "Spent", "Food", "Groceries 5680+1220", -6900], ["2026-11-01", "Spent", "Food", "Fruits", -840], ["2026-11-01", "Spent", "Food", "Dry fish", -250], ["2026-11-03", "Spent", "Food", "", -500], ["2026-11-05", "Spent", "Other", "Camera recharge", -400], ["2026-11-06", "Spent", "Food", "Jamath", -500], ["2026-11-07", "Spent", "Food", "Groceries RANGA Rice,Harpic", -1440], ["2026-11-09", "Spent", "Travel", "Car jewellery purchase", -600], ["2026-11-09", "Spent", "Food", "Non veg-Boti", -900], ["2026-11-10", "Spent", "Travel", "Train ticket booking", -312], ["2026-11-13", "Added to master", "", "Ibrahim Wk46", 3500], ["2026-11-13", "Spent", "Food", "Chicken 65", -400], ["2026-11-13", "Spent", "Food", "Sensodyne toothpaste Ammi", -153], ["2026-11-13", "Spent", "Other", "Imran Expenses", -500], ["2026-11-15", "Spent", "Food", "Non veg", -700], ["2026-11-15", "Spent", "Food", "Vegetable", -474], ["2026-11-15", "Spent", "Food", "Semiya", -145], ["2026-11-15", "Spent", "Food", "Snacks", -374], ["2026-11-15", "Spent", "Food", "Pani Puri expenses", -200], ["2026-11-20", "Added to master", "", "Ibrahim shared", 3500], ["2026-11-20", "Spent", "Other", "Imran Expenses", -500], ["2026-11-20", "Spent", "Other", "Fried rice shawarma", -700], ["2026-11-22", "Spent", "Food", "Vegetable and fruit", -1250], ["2026-11-22", "Spent", "Food", "Fish Paarai 2.3kg and Mathi 1.5 kg", -1450], ["2026-11-22", "Spent", "Other", "Petrol", -128], ["2026-11-28", "Added to master", "", "Ibrahim share", 3500], ["2026-11-28", "Spent", "Other", "Petrol", -217], ["2026-11-28", "Spent", "Travel", "Car Ruby to blue flag beach", -600], ["2026-11-28", "Spent", "Travel", "Car Blue flag to Ruby", -750], ["2026-11-28", "Spent", "Other", "Plates paper", -100], ["2026-11-28", "Spent", "Food", "Water bottle", -100], ["2026-12-01", "Spent", "Health", "Ammi medicine", -350], ["2026-12-02", "Spent", "Bills", "Camera recharge", -400], ["2026-12-02", "Spent", "Travel", "Abba Train Ticket", -242], ["2026-12-04", "Spent", "Food", "Atta Eggs", -215], ["2026-12-05", "Added to master", "", "Ibrahim share", 3500], ["2026-12-05", "Spent", "Health", "Ammi medicine", -316], ["2026-12-05", "Spent", "Food", "Vegetables", -431], ["2026-12-05", "Spent", "Food", "Mutton", -2200], ["2026-12-05", "Spent", "Food", "Chicken", -280], ["2026-12-06", "Spent", "Food", "Vegetables", -678], ["2026-12-06", "Spent", "Food", "Fish", -2050], ["2026-12-06", "Spent", "Travel", "Petrol", -220], ["2026-12-06", "Spent", "Travel", "Ammi abba Train Ticket", -312], ["2026-12-12", "Spent", "Food", "Snacks", -556], ["2026-12-12", "Spent", "Travel", "Hospital Rapido up down", -250], ["2026-12-13", "Added to master", "", "Ibrahim shared", 2000], ["2026-12-13", "Spent", "Food", "Beef", -650], ["2026-12-13", "Spent", "Travel", "Petrol", -220], ["2026-12-13", "Spent", "Food", "Vegetables and eggs", -450]];
+
+    let txns = [];
+    let currentType = 'Spent';
+    let currentCat = 'Food';
+    let monthlyChartInstance = null;
+    let categoryChartInstance = null;
+
+    function fmtINR(n) {
+      const sign = n < 0 ? '-' : '';
+      return sign + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+    }
+
+    function loadData() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        try { txns = JSON.parse(raw); return; } catch(e) {}
+      }
+      txns = SEED.map(([date, type, category, note, amount], idx) => ({
+        id: Date.now() + idx, date, type, category, note, amount
+      }));
+      saveData();
+    }
+
+    function saveData() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(txns));
+    }
+
+    function withRunningBalance() {
+      const sorted = [...txns].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+      let bal = 0;
+      return sorted.map(t => {
+        bal += Number(t.amount);
+        return { ...t, balance: bal };
+      });
+    }
+
+    function switchTab(name) {
+      ['home','history','analytics','more'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+        const nav = document.getElementById('nav-' + t);
+        nav.classList.toggle('tab-active', t === name);
+        nav.classList.toggle('text-slate-500', t !== name);
+      });
+      if (name === 'analytics') renderCharts();
+    }
+
+    function renderCatChips() {
+      const wrap = document.getElementById('catChips');
+      wrap.innerHTML = CATEGORIES.map(c =>
+        `<button type="button" onclick="selectCat('${c}')" class="px-3 py-1.5 rounded-full text-xs border transition ${c === currentCat ? 'chip-active' : 'bg-slate-50 text-slate-700 border-slate-200'}">${c}</button>`
+      ).join('');
+    }
+
+    function selectCat(c) { currentCat = c; renderCatChips(); }
+
+    function setType(t) {
+      currentType = t;
+      const isSpent = t === 'Spent';
+      document.getElementById('btnSpent').className = isSpent
+        ? 'py-2.5 rounded-xl text-sm font-semibold border border-rose-500 bg-rose-50 text-rose-700'
+        : 'py-2.5 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600';
+      document.getElementById('btnAdded').className = !isSpent
+        ? 'py-2.5 rounded-xl text-sm font-semibold border border-emerald-500 bg-emerald-50 text-emerald-700'
+        : 'py-2.5 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600';
+      document.getElementById('catWrapper').classList.toggle('hidden', !isSpent);
+    }
+
+    function openSheet(id = null) {
+      document.getElementById('sheetBackdrop').classList.remove('hidden');
+      const sheet = document.getElementById('entrySheet');
+      sheet.classList.remove('sheet-hidden');
+      sheet.classList.add('sheet-enter');
+      renderCatChips();
+      if (id !== null) {
+        const t = txns.find(x => x.id === id);
+        document.getElementById('sheetTitle').textContent = 'Edit Transaction';
+        document.getElementById('editIndex').value = String(id);
+        setType(t.type);
+        document.getElementById('fDate').value = t.date;
+        document.getElementById('fAmount').value = Math.abs(t.amount);
+        document.getElementById('fNote').value = t.note || '';
+        currentCat = t.category || 'Other';
+        renderCatChips();
+      } else {
+        document.getElementById('sheetTitle').textContent = 'Add Transaction';
+        document.getElementById('editIndex').value = '-1';
+        setType('Spent');
+        document.getElementById('fDate').value = new Date().toISOString().slice(0,10);
+        document.getElementById('fAmount').value = '';
+        document.getElementById('fNote').value = '';
+        currentCat = 'Food';
+        renderCatChips();
+      }
+    }
+
+    function closeSheet() {
+      document.getElementById('sheetBackdrop').classList.add('hidden');
+      const sheet = document.getElementById('entrySheet');
+      sheet.classList.add('sheet-hidden');
+      sheet.classList.remove('sheet-enter');
+    }
+
+    function saveEntry(e) {
+      e.preventDefault();
+      const editId = document.getElementById('editIndex').value;
+      const date = document.getElementById('fDate').value;
+      const rawAmt = Math.abs(parseFloat(document.getElementById('fAmount').value) || 0);
+      const amount = currentType === 'Spent' ? -rawAmt : rawAmt;
+      const category = currentType === 'Spent' ? currentCat : '';
+      const note = document.getElementById('fNote').value.trim();
+
+      if (editId !== '-1') {
+        const idx = txns.findIndex(x => String(x.id) === editId);
+        if (idx > -1) txns[idx] = { ...txns[idx], date, type: currentType, category, note, amount };
+      } else {
+        txns.push({ id: Date.now(), date, type: currentType, category, note, amount });
+      }
+      saveData();
+      closeSheet();
+      renderAll();
+    }
+
+    function deleteEntry(id) {
+      if (!confirm('Delete this transaction?')) return;
+      txns = txns.filter(x => x.id !== id);
+      saveData();
+      renderAll();
+    }
+
+    function cardHTML(t) {
+      const isAdded = t.type === 'Added to master';
+      return `<div class="bg-white rounded-2xl p-3 shadow-sm border border-slate-100 flex items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold px-2 py-0.5 rounded-full ${isAdded ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}">${isAdded ? 'Added' : (t.category || 'Other')}</span>
+            <span class="text-[11px] text-slate-400">${t.date}</span>
+          </div>
+          <p class="text-sm font-medium text-slate-800 truncate mt-1">${t.note || (isAdded ? 'Added to master' : t.category)}</p>
+          <p class="text-[11px] text-slate-400">Bal: ${fmtINR(t.balance)}</p>
+        </div>
+        <div class="text-right shrink-0">
+          <p class="text-sm font-bold ${isAdded ? 'text-emerald-600' : 'text-rose-600'}">${isAdded ? '+' : '-'}${fmtINR(Math.abs(t.amount))}</p>
+          <div class="flex gap-2 justify-end mt-1">
+            <button onclick="openSheet(${t.id})" class="text-[11px] text-indigo-600 font-semibold">Edit</button>
+            <button onclick="deleteEntry(${t.id})" class="text-[11px] text-rose-500 font-semibold">Del</button>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function renderFilters(all) {
+      const months = [...new Set(all.map(t => t.date.slice(0,7)))].sort().reverse();
+      const cats = [...new Set(all.map(t => t.category).filter(Boolean))].sort();
+      const mSel = document.getElementById('filterMonth');
+      const prevM = mSel.value;
+      mSel.innerHTML = '<option value="ALL">All Months</option>' + months.map(m => `<option value="${m}">${m}</option>`).join('');
+      if (months.includes(prevM)) mSel.value = prevM;
+
+      const cSel = document.getElementById('filterCategory');
+      const prevC = cSel.value;
+      cSel.innerHTML = '<option value="ALL">All Categories</option>' + cats.map(c => `<option value="${c}">${c}</option>`).join('');
+      if (cats.includes(prevC)) cSel.value = prevC;
+    }
+
+    function renderAll() {
+      const all = withRunningBalance();
+      const totalAdded = all.filter(t => t.amount > 0).reduce((s,t) => s + t.amount, 0);
+      const totalSpent = all.filter(t => t.amount < 0).reduce((s,t) => s + Math.abs(t.amount), 0);
+      const balance = totalAdded - totalSpent;
+
+      document.getElementById('badgeCount').textContent = `${all.length} entries`;
+      const hero = document.getElementById('heroBalance');
+      hero.textContent = fmtINR(balance);
+      hero.className = 'text-3xl font-extrabold mt-1 ' + (balance < 0 ? 'text-rose-600' : 'text-emerald-600');
+      document.getElementById('cardAdded').textContent = fmtINR(totalAdded);
+      document.getElementById('cardSpent').textContent = fmtINR(totalSpent);
+
+      const reversed = [...all].reverse();
+      document.getElementById('recentList').innerHTML = reversed.slice(0, 8).map(cardHTML).join('') || '<p class="text-center text-xs text-slate-400 py-6">No transactions yet</p>';
+
+      renderFilters(all);
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const fm = document.getElementById('filterMonth').value;
+      const fc = document.getElementById('filterCategory').value;
+      const filtered = reversed.filter(t => {
+        if (fm !== 'ALL' && !t.date.startsWith(fm)) return false;
+        if (fc !== 'ALL' && t.category !== fc) return false;
+        if (q && !(t.note + ' ' + t.category + ' ' + t.date + ' ' + t.type).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById('filteredCount').textContent = `${filtered.length} items`;
+      const fSpent = filtered.filter(t => t.amount < 0).reduce((s,t) => s + Math.abs(t.amount), 0);
+      document.getElementById('filteredSpent').textContent = fmtINR(fSpent);
+      document.getElementById('historyList').innerHTML = filtered.map(cardHTML).join('') || '<p class="text-center text-xs text-slate-400 py-6">No matching entries</p>';
+    }
+
+    function renderCharts() {
+      const all = withRunningBalance();
+      const mMap = {};
+      const cMap = {};
+      all.forEach(t => {
+        const m = t.date.slice(0,7);
+        if (!mMap[m]) mMap[m] = { added: 0, spent: 0 };
+        if (t.amount > 0) mMap[m].added += t.amount;
+        else {
+          mMap[m].spent += Math.abs(t.amount);
+          const cat = t.category || 'Other';
+          cMap[cat] = (cMap[cat] || 0) + Math.abs(t.amount);
+        }
+      });
+      const mLabels = Object.keys(mMap).sort();
+      if (monthlyChartInstance) monthlyChartInstance.destroy();
+      monthlyChartInstance = new Chart(document.getElementById('monthlyChart'), {
+        type: 'bar',
+        data: {
+          labels: mLabels,
+          datasets: [
+            { label: 'Added', data: mLabels.map(m => mMap[m].added), backgroundColor: '#10b981', borderRadius: 6 },
+            { label: 'Spent', data: mLabels.map(m => mMap[m].spent), backgroundColor: '#f43f5e', borderRadius: 6 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const cLabels = Object.keys(cMap).sort((a,b) => cMap[b] - cMap[a]);
+      if (categoryChartInstance) categoryChartInstance.destroy();
+      categoryChartInstance = new Chart(document.getElementById('categoryChart'), {
+        type: 'doughnut',
+        data: {
+          labels: cLabels,
+          datasets: [{ data: cLabels.map(c => cMap[c]), backgroundColor: ['#4f46e5','#f43f5e','#10b981','#f59e0b','#0ea5e9','#8b5cf6','#ec4899','#14b8a6','#64748b'] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      document.getElementById('categoryTable').innerHTML = cLabels.map(c =>
+        `<div class="flex justify-between py-2"><span>${c}</span><span class="font-bold text-slate-800">${fmtINR(cMap[c])}</span></div>`
+      ).join('');
+    }
+
+    // 1. EXCEL EXPORT WITH AUTO-FIT COLUMN WIDTHS (no text hidden inside cells)
+    function exportExcel() {
+      const rows = withRunningBalance().map(t => ({
+        'Date': t.date,
+        'Type': t.type,
+        'Category': t.category || (t.amount > 0 ? 'Master Credit' : 'Other'),
+        'Remarks / Note': t.note || '',
+        'Amount (INR)': t.amount,
+        'Balance After (INR)': t.balance
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const headers = Object.keys(rows[0] || { 'Date': '', 'Type': '', 'Category': '', 'Remarks / Note': '', 'Amount (INR)': 0, 'Balance After (INR)': 0 });
+      ws['!cols'] = headers.map(key => {
+        const maxLen = Math.max(
+          key.length,
+          ...rows.map(r => String(r[key] ?? '').length)
+        );
+        return { wch: Math.max(maxLen + 4, 14) };
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'All Expenses');
+
+      // Add Category Summary sheet with auto-fit widths too
+      const cMap = {};
+      withRunningBalance().filter(t => t.amount < 0).forEach(t => {
+        const c = t.category || 'Other';
+        cMap[c] = (cMap[c] || 0) + Math.abs(t.amount);
+      });
+      const sumRows = Object.entries(cMap).sort((a,b)=>b[1]-a[1]).map(([cat, amt]) => ({ 'Category': cat, 'Total Spent (INR)': amt }));
+      if (sumRows.length) {
+        const wsSum = XLSX.utils.json_to_sheet(sumRows);
+        wsSum['!cols'] = [{ wch: 22 }, { wch: 22 }];
+        XLSX.utils.book_append_sheet(wb, wsSum, 'Category Summary');
+      }
+
+      XLSX.writeFile(wb, 'Daily_Expenses.xlsx');
+    }
+
+    // 2. WHATSAPP SUMMARY WITH FULL TRANSACTION DETAILS (Date, Type/Spending, Category, Note, Amount, Balance)
+    function shareWhatsApp() {
+      const all = withRunningBalance();
+      const added = all.filter(t => t.amount > 0).reduce((s,t) => s + t.amount, 0);
+      const spent = all.filter(t => t.amount < 0).reduce((s,t) => s + Math.abs(t.amount), 0);
+      const bal = added - spent;
+      const cMap = {};
+      all.filter(t => t.amount < 0).forEach(t => {
+        const c = t.category || 'Other';
+        cMap[c] = (cMap[c] || 0) + Math.abs(t.amount);
+      });
+
+      const txLines = all.map(t => {
+        const isAdded = t.amount > 0;
+        const label = isAdded ? 'ADDED' : (t.category || 'Other');
+        const notePart = t.note ? ` - ${t.note}` : '';
+        const amtStr = isAdded ? `+${fmtINR(t.amount)}` : `-${fmtINR(Math.abs(t.amount))}`;
+        return `${t.date} | ${label}${notePart} | ${amtStr} (Bal: ${fmtINR(t.balance)})`;
+      });
+
+      const lines = [
+        '*Daily Expense Summary (Full Report)*',
+        `Total Added: ${fmtINR(added)}`,
+        `Total Spent: ${fmtINR(spent)}`,
+        `Master Balance: ${fmtINR(bal)}`,
+        `Total Entries: ${all.length}`,
+        '',
+        '*Category Totals:*',
+        ...Object.entries(cMap).sort((a,b)=>b[1]-a[1]).map(([c,v]) => `• ${c}: ${fmtINR(v)}`),
+        '',
+        '*All Transactions (Date | Category - Note | Amount | Balance):*',
+        ...txLines
+      ];
+      const text = lines.join('\n');
+      document.getElementById('waText').value = text;
+      document.getElementById('waLink').href = 'https://wa.me/?text=' + encodeURIComponent(text);
+      document.getElementById('waModal').classList.remove('hidden');
+    }
+
+    function copyWaText() {
+      navigator.clipboard.writeText(document.getElementById('waText').value);
+      alert('Full WhatsApp summary copied to clipboard!');
+    }
+
+    // 3. INTERACTIVE HTML REPORT DOWNLOAD (Search, Month/Year & Category Filters, Live Summary Cards, Charts)
+    function exportHtmlReport() {
+      const all = withRunningBalance();
+      const dataJson = JSON.stringify(all).replace(/</g, '\\u003c');
+      const reportHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Expense Report</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"><\/script>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 p-4 md:p-8">
+  <div class="max-w-5xl mx-auto space-y-6">
+    <header class="bg-indigo-600 text-white rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+      <div>
+        <h1 class="text-2xl font-bold">Interactive Expense Report</h1>
+        <p class="text-indigo-100 text-sm">Filter by Month, Year, Category, or Search Remarks</p>
+      </div>
+      <div id="countBadge" class="bg-indigo-500/70 px-3 py-1 rounded-full text-xs font-semibold w-fit"></div>
+    </header>
+
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <p class="text-xs text-slate-500 uppercase font-medium">Total Added (Filtered)</p>
+        <p id="repAdded" class="text-2xl font-bold text-emerald-600 mt-1">₹0</p>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <p class="text-xs text-slate-500 uppercase font-medium">Total Spent (Filtered)</p>
+        <p id="repSpent" class="text-2xl font-bold text-rose-600 mt-1">₹0</p>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <p class="text-xs text-slate-500 uppercase font-medium">Net Balance (Filtered)</p>
+        <p id="repBal" class="text-2xl font-bold text-slate-900 mt-1">₹0</p>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 grid grid-cols-1 md:grid-cols-4 gap-3">
+      <input id="qInput" type="text" placeholder="Search notes, category, date..." oninput="render()"
+        class="px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+      <select id="yFilter" onchange="render()" class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white">
+        <option value="ALL">All Years</option>
+      </select>
+      <select id="mFilter" onchange="render()" class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white">
+        <option value="ALL">All Months</option>
+      </select>
+      <select id="cFilter" onchange="render()" class="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white">
+        <option value="ALL">All Categories</option>
+      </select>
+    </section>
+
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-3">Monthly Added vs. Spent</h2>
+        <div class="h-60"><canvas id="repMonthChart"></canvas></div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+        <h2 class="text-sm font-bold text-slate-700 mb-3">Category Breakdown</h2>
+        <div class="h-60"><canvas id="repCatChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-x-auto">
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-100 text-slate-700 text-xs uppercase">
+          <tr>
+            <th class="px-4 py-3">Date</th>
+            <th class="px-4 py-3">Type</th>
+            <th class="px-4 py-3">Category</th>
+            <th class="px-4 py-3">Remarks / Note</th>
+            <th class="px-4 py-3 text-right">Amount (INR)</th>
+            <th class="px-4 py-3 text-right">Balance After (INR)</th>
+          </tr>
+        </thead>
+        <tbody id="repBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    const DATA = ${dataJson};
+    let mc = null, cc = null;
+    const fmt = n => (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+
+    function initFilters() {
+      const years = [...new Set(DATA.map(d => d.date.slice(0,4)))].sort().reverse();
+      const months = [...new Set(DATA.map(d => d.date.slice(0,7)))].sort().reverse();
+      const cats = [...new Set(DATA.map(d => d.category).filter(Boolean))].sort();
+      document.getElementById('yFilter').innerHTML += years.map(y => '<option value="'+y+'">'+y+'</option>').join('');
+      document.getElementById('mFilter').innerHTML += months.map(m => '<option value="'+m+'">'+m+'</option>').join('');
+      document.getElementById('cFilter').innerHTML += cats.map(c => '<option value="'+c+'">'+c+'</option>').join('');
+    }
+
+    function render() {
+      const q = document.getElementById('qInput').value.toLowerCase();
+      const yf = document.getElementById('yFilter').value;
+      const mf = document.getElementById('mFilter').value;
+      const cf = document.getElementById('cFilter').value;
+
+      const filtered = DATA.filter(d => {
+        if (yf !== 'ALL' && !d.date.startsWith(yf)) return false;
+        if (mf !== 'ALL' && !d.date.startsWith(mf)) return false;
+        if (cf !== 'ALL' && d.category !== cf) return false;
+        if (q && !(d.note + ' ' + d.category + ' ' + d.date + ' ' + d.type).toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const added = filtered.filter(d => d.amount > 0).reduce((s,d) => s + d.amount, 0);
+      const spent = filtered.filter(d => d.amount < 0).reduce((s,d) => s + Math.abs(d.amount), 0);
+      const bal = added - spent;
+      document.getElementById('countBadge').textContent = filtered.length + ' transactions';
+      document.getElementById('repAdded').textContent = fmt(added);
+      document.getElementById('repSpent').textContent = fmt(spent);
+      const balEl = document.getElementById('repBal');
+      balEl.textContent = fmt(bal);
+      balEl.className = 'text-2xl font-bold mt-1 ' + (bal < 0 ? 'text-rose-600' : 'text-emerald-600');
+
+      document.getElementById('repBody').innerHTML = filtered.map(d => {
+        const isAdd = d.amount > 0;
+        return '<tr class="hover:bg-slate-50">' +
+          '<td class="px-4 py-2.5 whitespace-nowrap">' + d.date + '</td>' +
+          '<td class="px-4 py-2.5 whitespace-nowrap">' + d.type + '</td>' +
+          '<td class="px-4 py-2.5 whitespace-nowrap">' + (d.category || (isAdd ? 'Master Credit' : 'Other')) + '</td>' +
+          '<td class="px-4 py-2.5">' + (d.note || '') + '</td>' +
+          '<td class="px-4 py-2.5 text-right font-semibold ' + (isAdd ? 'text-emerald-600' : 'text-rose-600') + '">' + (isAdd ? '+' : '-') + fmt(Math.abs(d.amount)) + '</td>' +
+          '<td class="px-4 py-2.5 text-right font-medium">' + fmt(d.balance) + '</td>' +
+        '</tr>';
+      }).join('') || '<tr><td colspan="6" class="text-center py-6 text-slate-400">No matching records</td></tr>';
+
+      const mMap = {}, cMap = {};
+      filtered.forEach(d => {
+        const m = d.date.slice(0,7);
+        if (!mMap[m]) mMap[m] = { a: 0, s: 0 };
+        if (d.amount > 0) mMap[m].a += d.amount;
+        else { mMap[m].s += Math.abs(d.amount); const c = d.category || 'Other'; cMap[c] = (cMap[c] || 0) + Math.abs(d.amount); }
+      });
+      const mLabels = Object.keys(mMap).sort();
+      if (mc) mc.destroy();
+      mc = new Chart(document.getElementById('repMonthChart'), {
+        type: 'bar',
+        data: {
+          labels: mLabels,
+          datasets: [
+            { label: 'Added', data: mLabels.map(m => mMap[m].a), backgroundColor: '#10b981', borderRadius: 6 },
+            { label: 'Spent', data: mLabels.map(m => mMap[m].s), backgroundColor: '#f43f5e', borderRadius: 6 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const cLabels = Object.keys(cMap).sort((a,b) => cMap[b] - cMap[a]);
+      if (cc) cc.destroy();
+      cc = new Chart(document.getElementById('repCatChart'), {
+        type: 'doughnut',
+        data: {
+          labels: cLabels,
+          datasets: [{ data: cLabels.map(c => cMap[c]), backgroundColor: ['#4f46e5','#f43f5e','#10b981','#f59e0b','#0ea5e9','#8b5cf6','#ec4899','#14b8a6','#64748b'] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    initFilters();
+    render();
+  <\/script>
+</body>
+</html>`;
+      const blob = new Blob([reportHtml], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'Interactive_Expense_Report.html';
+      a.click();
+    }
+
+    function bulkImport() {
+      const raw = document.getElementById('importBox').value.trim();
+      if (!raw) return;
+      let count = 0;
+      raw.split(/\r?\n/).forEach((line, i) => {
+        const cols = line.split(/\t|,/);
+        if (cols.length < 5) return;
+        const dStr = cols[0].trim();
+        if (dStr.toLowerCase().includes('date')) return;
+        const parts = dStr.split('/');
+        const isoDate = parts.length === 3 ? `${parts[2]}-${parts[0].padStart(2,'0')}-${parts[1].padStart(2,'0')}` : dStr;
+        const amt = parseFloat(cols[4]);
+        if (isNaN(amt)) return;
+        txns.push({ id: Date.now() + i, date: isoDate, type: cols[1].trim(), category: cols[2].trim(), note: cols[3].trim(), amount: amt });
+        count++;
+      });
+      saveData();
+      document.getElementById('importBox').value = '';
+      renderAll();
+      alert(`Imported ${count} rows.`);
+    }
+
+    function resetData() {
+      if (!confirm('Reset to original 74 Oct–Dec 2026 entries?')) return;
+      localStorage.removeItem(STORAGE_KEY);
+      loadData();
+      renderAll();
+    }
+
+    loadData();
+    renderAll();
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
